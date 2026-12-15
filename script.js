@@ -97,6 +97,11 @@ function showNotice(el, text){
 
 // --- Key helpers ---
 function setKey(newKey){
+  if(newKey !== state.key){
+    stopTimers();
+    $('#encryptedPoints').value = '';
+    $('#decodedOutput').value = '';
+  }
   state.key = newKey;
   // 更新：統計 & プレビュー
   const st = ZZ.keyStats(newKey);
@@ -337,19 +342,30 @@ function copyShareLink(){
 
 // --- Show/hide error message ---
 function showDecError(errors){
+  clearTimeout(decNoticeTimer);
   const errorDiv = $('#decErrorMsg');
   const text = errors.map(e => t('dec.' + e.code, e)).join(' / ');
   showNotice(errorDiv, text);
 }
 
 // 復号タブに点のテキストを入れて描く（共有リンク・SVG の読み込みから）
-function loadPointsText(text){
-  $('#pointsInput').value = text;
+let decNoticeTimer = null;
+let svgRead = 0;
+
+function updatePoints(text){
+  svgRead++;
+  clearInterval(state.dec.timer); state.dec.timer = null;
   const { pts, errors } = ZZ.parsePoints(text);
   showDecError(errors);
   $('#decodedOutput').value = '';
-  if(errors.length === 0){ state.dec.points = pts; drawDecryptViz(); }
+  state.dec.points = errors.length ? [] : pts;
+  drawDecryptViz();
   return { pts, errors };
+}
+
+function loadPointsText(text){
+  $('#pointsInput').value = text;
+  return updatePoints(text);
 }
 
 // --- Practice: 練習問題 ---
@@ -564,7 +580,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
     I18N.use(next, document);
     I18N.save(next);
     updateThemeIcon(document.documentElement.getAttribute('data-theme') || 'dark');
-    showDecError([]);
+    showDecError(ZZ.parsePoints($('#pointsInput').value).errors);
     setKey(state.key);
     if($('#tab-analyze').classList.contains('active')) drawAnalyze();
     showPracticeKeyLine();
@@ -619,7 +635,14 @@ document.addEventListener('DOMContentLoaded', ()=>{
   // 暗号化
   const redrawEnc = ()=>drawEncryptViz();
   $('#plainInput').addEventListener('input', ()=>{
+    clearInterval(state.enc.timer); state.enc.timer = null;
+    $('#encryptedPoints').value = '';
     if($('#chkRealtime').checked) redrawEnc();
+    else {
+      state.enc.lastPoints = [];
+      clearSVG($('#svgEncrypt'));
+      showNotice($('#encNotice'), '');
+    }
   });
   $('#chkRealtime').addEventListener('change', ()=>{ if($('#chkRealtime').checked) redrawEnc(); });
 
@@ -656,6 +679,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   });
 
   $('#btnDownloadSVG').addEventListener('click', ()=>{
+    if(state.enc.lastPoints.length === 0){ flashExportMsg(t('copy.empty')); return; }
     downloadSVG();
   });
   $('#btnDownloadPNG').addEventListener('click', ()=>{
@@ -666,6 +690,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
 
   // 重複鍵の列の選び方。変えたら位置ごとの記録を捨てて描き直す
   $('#dupMode').addEventListener('change', ()=>{
+    $('#encryptedPoints').value = '';
     const id = $('#dupMode').value;
     chooser = ZZ.makeChooser(ZZ.CHOOSER_IDS.includes(id) ? id : 'random', randomBytes);
     state.enc.selectedIndices.clear();
@@ -677,6 +702,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   $('#btnPracStart').addEventListener('click', startPractice);
   $('#btnPracRandom').addEventListener('click', ()=>{ $('#pracSeed').value = String(randomSeed()); });
   $('#btnPracCheck').addEventListener('click', checkPractice);
+  $('#pracAnswer').addEventListener('input', ()=>showNotice($('#pracResult'), ''));
   $('#btnPracReveal').addEventListener('click', revealPractice);
   $('#btnHintFreq').addEventListener('click', ()=>practiceHint(1));
   $('#btnHintTop').addEventListener('click', ()=>practiceHint(2));
@@ -700,14 +726,16 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const input = $('#svgFile');
     const file = input.files && input.files[0];
     if(!file) return;
+    const request = ++svgRead;
     const reader = new FileReader();
     reader.onload = ()=>{
+      if(request !== svgRead) return;
       const text = ZZ.pointsFromSvgText(String(reader.result));
       if(text === null){ showDecError([{ code: 'noPolyline' }]); return; }
       const { pts, errors } = loadPointsText(text);
       if(errors.length === 0) showDecError([{ code: 'loaded', count: pts.length }]);
     };
-    reader.onerror = ()=>showDecError([{ code: 'loadFail' }]);
+    reader.onerror = ()=>{ if(request === svgRead) showDecError([{ code: 'loadFail' }]); };
     reader.readAsText(file);
     input.value = '';
   });
@@ -731,24 +759,12 @@ document.addEventListener('DOMContentLoaded', ()=>{
 
   // Real-time point plotting
   $('#pointsInput').addEventListener('input', ()=>{
-    const raw = $('#pointsInput').value || '';
-    const { pts, errors } = ZZ.parsePoints(raw);
-    showDecError(errors);
-
-    if(errors.length === 0) {
-      state.dec.points = pts;
-      drawDecryptViz();
-    }
+    updatePoints($('#pointsInput').value);
   });
 
 
   $('#btnDecClear').addEventListener('click', ()=>{
-    state.dec.points = [];
-    $('#pointsInput').value = '';
-    $('#decodedOutput').value = '';
-    showDecError([]);
-    clearInterval(state.dec.timer); state.dec.timer=null;
-    drawDecryptViz();
+    loadPointsText('');
   });
 
   // Decode button - immediately decode without animation
@@ -788,11 +804,12 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const result = drawEncryptViz();
     if(result.points.length === 0) {
       showDecError([{ code: 'noSource' }]);
-      setTimeout(() => showDecError([]), 2000);
+      decNoticeTimer = setTimeout(() => showDecError([]), 2000);
       return;
     }
 
     // Convert points to string format
+    svgRead++;
     $('#pointsInput').value = ZZ.pointsToText(result.points);
     $('#encryptedPoints').value = $('#pointsInput').value;
 
