@@ -130,3 +130,20 @@ test('テーマと言語のボタンに読み上げ用の名前があり、title
   assert.match(html, /<button id="themeToggle" class="theme-toggle" type="button" data-i18n-attr="aria-label:theme\.toLight">/);
   assert.match(html, /<title data-i18n="ui\.docTitle">/);
 });
+
+test('編集・クリア後は前の再生とファイルの読み込みを反映しない', () => {
+  const script = read('script.js');
+  const update = script.split('function updatePoints(text){')[1].split('return { pts, errors }')[0];
+  for(const fragment of ['svgRead++', 'clearInterval(state.dec.timer)', "$('#decodedOutput').value = ''", 'errors.length ? [] : pts']){
+    assert.ok(update.includes(fragment));
+  }
+  assert.ok(script.includes("if(request !== svgRead) return;"));
+  assert.ok(script.includes("loadPointsText('');"));
+});
+
+test('リアルタイム表示を切っているときも編集時に旧出力と転送用の点を破棄', () => {
+  const onInput = read('script.js').split("$('#plainInput').addEventListener('input', ()=>{")[1].split("$('#chkRealtime').addEventListener")[0];
+  assert.ok(onInput.includes("$('#encryptedPoints').value = ''"));
+  assert.ok(onInput.includes("state.enc.lastPoints = []"));
+  assert.ok(onInput.includes('clearInterval(state.enc.timer)'));
+});
